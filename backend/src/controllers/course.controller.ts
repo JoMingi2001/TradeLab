@@ -269,6 +269,7 @@ function normalizeEnrollment(enrollment: any) {
     status: plain.status,
     progressPercent: plain.progressPercent,
     completedLessons: plain.completedLessons || [],
+    lessonProgress: plain.lessonProgress || [],
     enrolledAt: plain.enrolledAt,
     completedAt: plain.completedAt ?? null,
     createdAt: plain.createdAt,
@@ -1127,8 +1128,197 @@ export async function listMyEnrollments(
       })
       .sort({ enrolledAt: -1 });
 
+    for (const enrollment of enrollments) {
+      const courseId = getIdValue(enrollment.course);
+      if (!courseId) continue;
+
+      const lessons = await LessonModel.find({ course: courseId });
+
+      if (lessons.length === 0) {
+        enrollment.progressPercent = 0;
+      } else {
+        const progressList = enrollment.lessonProgress || [];
+
+        let totalFraction = 0;
+
+        for (const lesson of lessons) {
+          const lessonId = String(lesson._id);
+          const progress = progressList.find(
+            (item: any) => String(item.lessonId) === lessonId
+          );
+
+          if (progress?.completed) {
+            totalFraction += 1;
+            continue;
+          }
+
+          const duration = Number(
+            progress?.durationSeconds || lesson.video?.durationSeconds || 0
+          );
+          const watched = Number(progress?.watchedSeconds || 0);
+
+          if (duration > 0) {
+            totalFraction += Math.min(watched / duration, 1);
+          }
+        }
+
+        enrollment.progressPercent = Math.round(
+          (totalFraction / lessons.length) * 100
+        );
+      }
+
+      if (enrollment.progressPercent >= 100) {
+        enrollment.status = ENROLLMENT_STATUS.COMPLETED;
+        enrollment.completedAt = enrollment.completedAt || new Date();
+      } else {
+        enrollment.status = ENROLLMENT_STATUS.ACTIVE;
+        enrollment.completedAt = undefined;
+      }
+
+      await enrollment.save();
+    }
+
     return res.json({
       enrollments: enrollments.map(normalizeEnrollment),
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function updateCourseProgress(
+  req: Request,
+  res: Response,
+  next: NextFunction
+) {
+  try {
+    const courseId = getParam(req, "courseId");
+    const userId = getCurrentUserId(req);
+
+    const lessonId = String(req.body.lessonId || "");
+    const watchedSeconds = Math.max(0, Number(req.body.watchedSeconds || 0));
+    const durationSeconds = Math.max(0, Number(req.body.durationSeconds || 0));
+    const completed = Boolean(req.body.completed);
+
+    if (!mongoose.Types.ObjectId.isValid(courseId)) {
+      return res.status(400).json({
+        message: "Valid courseId is required.",
+      });
+    }
+
+    if (!mongoose.Types.ObjectId.isValid(lessonId)) {
+      return res.status(400).json({
+        message: "Valid lessonId is required.",
+      });
+    }
+
+    const enrollment: any = await EnrollmentModel.findOne({
+      user: userId,
+      course: courseId,
+    });
+
+    if (!enrollment) {
+      return res.status(404).json({
+        message: "Enrollment not found.",
+      });
+    }
+
+    const lesson = await LessonModel.findOne({
+      _id: lessonId,
+      course: courseId,
+    });
+
+    if (!lesson) {
+      return res.status(404).json({
+        message: "Lesson not found.",
+      });
+    }
+
+    enrollment.lessonProgress = enrollment.lessonProgress || [];
+
+    const existingProgress = enrollment.lessonProgress.find(
+      (item: any) => String(item.lessonId) === String(lessonId)
+    );
+
+    const finalDuration =
+      durationSeconds || Number(lesson.video?.durationSeconds || 0);
+
+    const isCompleted =
+      completed ||
+      (finalDuration > 0 && watchedSeconds >= finalDuration * 0.95);
+
+    if (existingProgress) {
+      existingProgress.watchedSeconds = Math.max(
+        Number(existingProgress.watchedSeconds || 0),
+        watchedSeconds
+      );
+      existingProgress.durationSeconds = Math.max(
+        Number(existingProgress.durationSeconds || 0),
+        finalDuration
+      );
+      existingProgress.completed = Boolean(existingProgress.completed || isCompleted);
+    } else {
+      enrollment.lessonProgress.push({
+        lessonId,
+        watchedSeconds,
+        durationSeconds: finalDuration,
+        completed: isCompleted,
+      });
+    }
+
+    if (isCompleted) {
+      const alreadyCompleted = (enrollment.completedLessons || []).some(
+        (id: any) => String(id) === String(lessonId)
+      );
+
+      if (!alreadyCompleted) {
+        enrollment.completedLessons.push(lessonId);
+      }
+    }
+
+    const lessons = await LessonModel.find({ course: courseId });
+    const progressList = enrollment.lessonProgress || [];
+
+    let totalFraction = 0;
+
+    for (const courseLesson of lessons) {
+      const currentLessonId = String(courseLesson._id);
+      const progress = progressList.find(
+        (item: any) => String(item.lessonId) === currentLessonId
+      );
+
+      if (progress?.completed) {
+        totalFraction += 1;
+        continue;
+      }
+
+      const duration = Number(
+        progress?.durationSeconds || courseLesson.video?.durationSeconds || 0
+      );
+      const watched = Number(progress?.watchedSeconds || 0);
+
+      if (duration > 0) {
+        totalFraction += Math.min(watched / duration, 1);
+      }
+    }
+
+    enrollment.progressPercent =
+      lessons.length > 0 ? Math.round((totalFraction / lessons.length) * 100) : 0;
+
+    if (enrollment.progressPercent >= 100) {
+      enrollment.status = ENROLLMENT_STATUS.COMPLETED;
+      enrollment.completedAt = enrollment.completedAt || new Date();
+    } else {
+      enrollment.status = ENROLLMENT_STATUS.ACTIVE;
+      enrollment.completedAt = undefined;
+    }
+
+    await enrollment.save();
+
+    return res.json({
+      message: "Course progress updated.",
+      enrollment: normalizeEnrollment(enrollment),
+      progressPercent: enrollment.progressPercent,
     });
   } catch (error) {
     next(error);

@@ -182,3 +182,16 @@
     border-right-color: var(--border);
   }
 }
+
+.course-dashboard-link {
+  text-decoration: none;
+  color: inherit;
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.course-dashboard-link:hover {
+  transform: translateY(-2px);
+}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
 import { buildVideoSrc, canPlayLocalVideo } from "../video";
@@ -7,6 +7,12 @@ import BottomNav from "../components/BottomNav.jsx";
 export default function CourseDetailPage() {
   const { courseId } = useParams();
   const navigate = useNavigate();
+  const lastWatchRef = useRef({
+  lessonId: null,
+  watchedSeconds: 0,
+  durationSeconds: 0,
+  completed: false,
+  });
 
   const [user, setUser] = useState(null);
   const [course, setCourse] = useState(null);
@@ -57,23 +63,89 @@ export default function CourseDetailPage() {
     init();
   }, [courseId, navigate]);
 
+  useEffect(() => {
+    return () => {
+      const data = lastWatchRef.current;
+
+      if (data.lessonId && data.watchedSeconds > 0) {
+        api.patch(`/courses/${courseId}/progress`, data).catch(() => {});
+      }
+    };
+  }, [courseId]);
+
   function getEnrollmentCourseId(enrollment) {
-    if (!enrollment?.course) {
-      return null;
-    }
-
-    if (typeof enrollment.course === "string") {
-      return enrollment.course;
-    }
-
+    if (!enrollment?.course) return null;
+    if (typeof enrollment.course === "string") return enrollment.course;
     return enrollment.course.id || enrollment.course._id || null;
   }
 
-  const enrolled = useMemo(() => {
-    return enrollments.some(
+  const currentEnrollment = useMemo(() => {
+    return enrollments.find(
       (enrollment) => String(getEnrollmentCourseId(enrollment)) === String(courseId)
     );
   }, [courseId, enrollments]);
+
+  const enrolled = Boolean(currentEnrollment);
+  const progressPercent = Math.round(Number(currentEnrollment?.progressPercent || 0));
+
+  async function saveProgress(nextProgress) {
+    if (!enrolled) return;
+
+    const roundedProgress = Math.max(0, Math.min(100, Math.round(nextProgress)));
+
+    if (roundedProgress <= lastSavedProgressRef.current) return;
+    if (roundedProgress - lastSavedProgressRef.current < 2 && roundedProgress < 100) return;
+
+    lastSavedProgressRef.current = roundedProgress;
+
+    try {
+      await api.patch(`/courses/${courseId}/progress`, {
+        progressPercent: roundedProgress,
+      });
+
+      setEnrollments((prev) =>
+        prev.map((enrollment) => {
+          if (String(getEnrollmentCourseId(enrollment)) !== String(courseId)) {
+            return enrollment;
+          }
+
+          return {
+            ...enrollment,
+            progressPercent: Math.max(
+              Number(enrollment.progressPercent || 0),
+              roundedProgress
+            ),
+            status: roundedProgress >= 100 ? "COMPLETED" : enrollment.status,
+          };
+        })
+      );
+    } catch {
+      // Progress save failure should not stop video playback.
+    }
+  }
+
+  function handleVideoProgress(event, lesson) {
+    if (!lessons.length) return;
+
+    const video = event.currentTarget;
+    const current = Number(video.currentTime || 0);
+    const duration = Number(video.duration || lesson?.video?.durationSeconds || 0);
+
+    if (!duration || duration <= 0) return;
+
+    const lessonIndex = lessons.findIndex(
+      (item) => String(item.id || item._id) === String(lesson.id || lesson._id)
+    );
+
+    if (lessonIndex < 0) return;
+
+    const lessonWeight = 100 / lessons.length;
+    const completedBeforeThisLesson = lessonIndex * lessonWeight;
+    const currentLessonProgress = Math.min(current / duration, 1) * lessonWeight;
+    const nextProgress = completedBeforeThisLesson + currentLessonProgress;
+
+    saveProgress(nextProgress);
+  }
 
   async function enroll() {
     setStatus((prev) => ({ ...prev, error: "", message: "", submitting: true }));
@@ -102,15 +174,14 @@ export default function CourseDetailPage() {
       "Do you want to unenroll from this course? You can enroll again later if the course is still available."
     );
 
-    if (!confirmed) {
-      return;
-    }
+    if (!confirmed) return;
 
     setStatus((prev) => ({ ...prev, error: "", message: "", submitting: true }));
 
     try {
       const response = await api.delete(`/courses/${courseId}/enroll`);
       await loadData();
+      lastSavedProgressRef.current = 0;
       setStatus({
         loading: false,
         error: "",
@@ -169,6 +240,7 @@ export default function CourseDetailPage() {
           <p className="eyebrow">Course information</p>
           <h3>{course?.title}</h3>
           <p>{course?.description}</p>
+
           <p className="muted-text">
             Instructor: {course?.instructor?.name || "Unknown"}
           </p>
@@ -181,6 +253,20 @@ export default function CourseDetailPage() {
               </span>
             ))}
           </div>
+
+          {enrolled && (
+            <div className="course-progress-box">
+              <div className="course-progress-header">
+                <strong>Course Progress: {progressPercent}%</strong>
+              </div>
+              <div className="course-progress-bar">
+                <div
+                  className="course-progress-fill"
+                  style={{ width: `${progressPercent}%` }}
+                />
+              </div>
+            </div>
+          )}
 
           <div className="action-row">
             <Link className="secondary-button link-button" to="/courses">
@@ -212,6 +298,12 @@ export default function CourseDetailPage() {
           <p className="eyebrow">Lessons</p>
           <h3>Course lessons</h3>
 
+          {!enrolled && user?.role === "USER" && (
+            <p className="muted-text">
+              Enroll in this course to track your video progress.
+            </p>
+          )}
+
           <div className="lesson-list">
             {lessons.length === 0 ? (
               <p>No lessons yet.</p>
@@ -222,7 +314,7 @@ export default function CourseDetailPage() {
                   : null;
 
                 return (
-                  <div className="lesson-card" key={lesson.id}>
+                  <div className="lesson-card" key={lesson.id || lesson._id}>
                     <div>
                       <p className="eyebrow">Lesson {lesson.order}</p>
                       <h3>{lesson.title}</h3>
@@ -231,7 +323,55 @@ export default function CourseDetailPage() {
                     </div>
 
                     {videoSrc ? (
-                      <video className="lesson-video" controls src={videoSrc} />
+                      <video
+                        className="lesson-video"
+                        controls
+                        src={videoSrc}
+                        onLoadedMetadata={(event) => {
+                          const lessonId = lesson.id || lesson._id;
+                          const savedProgress = currentEnrollment?.lessonProgress?.find(
+                            (item) => String(item.lessonId) === String(lessonId)
+                          );
+
+                          const savedTime = Number(savedProgress?.watchedSeconds || 0);
+                          const duration = Number(event.currentTarget.duration || 0);
+
+                          if (savedTime > 0 && duration > 0 && savedTime < duration - 2) {
+                            event.currentTarget.currentTime = savedTime;
+                          }
+                        }}
+                        onTimeUpdate={(event) => {
+                          const video = event.currentTarget;
+
+                          lastWatchRef.current = {
+                            lessonId: lesson.id || lesson._id,
+                            watchedSeconds: video.currentTime,
+                            durationSeconds: video.duration || lesson.video?.durationSeconds || 0,
+                            completed: false,
+                          };
+
+                          handleVideoProgress(event, lesson);
+                        }}
+                        onEnded={async (event) => {
+                          const video = event.currentTarget;
+
+                          const payload = {
+                            lessonId: lesson.id || lesson._id,
+                            watchedSeconds: video.duration || video.currentTime,
+                            durationSeconds: video.duration || lesson.video?.durationSeconds || 0,
+                            completed: true,
+                          };
+
+                          lastWatchRef.current = payload;
+
+                          try {
+                            await api.patch(`/courses/${courseId}/progress`, payload);
+                            await loadData();
+                          } catch {
+                            // ignore
+                          }
+                        }}
+                      />
                     ) : (
                       <div className="video-placeholder">
                         No uploaded video for this lesson.

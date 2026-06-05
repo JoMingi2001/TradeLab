@@ -6,6 +6,13 @@ export enum EnrollmentStatus {
   DROPPED = "DROPPED",
 }
 
+export interface ILessonProgress {
+  lessonId: Types.ObjectId;
+  watchedSeconds: number;
+  durationSeconds: number;
+  completed: boolean;
+}
+
 export interface IEnrollment extends Document {
   _id: Types.ObjectId;
   user: Types.ObjectId;
@@ -13,6 +20,7 @@ export interface IEnrollment extends Document {
   status: EnrollmentStatus;
   progressPercent: number;
   completedLessons: Types.ObjectId[];
+  lessonProgress: ILessonProgress[];
   enrolledAt: Date;
   completedAt?: Date;
   createdAt: Date;
@@ -48,6 +56,29 @@ const enrollmentSchema = new Schema<IEnrollment>(
       {
         type: Schema.Types.ObjectId,
         ref: "Lesson",
+      },
+    ],
+    lessonProgress: [
+      {
+        lessonId: {
+          type: Schema.Types.ObjectId,
+          ref: "Lesson",
+          required: true,
+        },
+        watchedSeconds: {
+          type: Number,
+          default: 0,
+          min: 0,
+        },
+        durationSeconds: {
+          type: Number,
+          default: 0,
+          min: 0,
+        },
+        completed: {
+          type: Boolean,
+          default: false,
+        },
       },
     ],
     enrolledAt: {

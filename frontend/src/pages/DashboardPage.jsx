@@ -624,15 +624,29 @@ export default function DashboardPage() {
             <p>No enrolled courses yet.</p>
           ) : (
             <div className="compact-list">
-              {data.enrollments.slice(0, 4).map((enrollment) => (
-                <div className="compact-row" key={enrollment.id}>
-                  <div>
-                    <strong>{getCourseTitle(enrollment)}</strong>
-                    <span>{enrollment.status}</span>
+              {data.enrollments.map((enrollment) => {
+                const courseId =
+                  typeof enrollment.course === "object"
+                    ? enrollment.course.id || enrollment.course._id
+                    : enrollment.course;
+
+                return (
+                  <div className="compact-row">
+                    <div>
+                      <Link
+                        className="course-title-link"
+                        to={`/courses/${courseId}`}
+                      >
+                        <strong>{getCourseTitle(enrollment)}</strong>
+                      </Link>
+
+                      <span>{enrollment.status}</span>
+                    </div>
+
+                    <em>{Number(enrollment.progressPercent || 0)}%</em>
                   </div>
-                  <em>{Number(enrollment.progressPercent || 0)}%</em>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
 

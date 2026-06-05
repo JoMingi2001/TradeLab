@@ -19,6 +19,7 @@ import {
   unenrollFromCourse,
   listMyEnrollments,
   listInstructorCourseEnrollments,
+  updateCourseProgress,
 } from "../controllers/course.controller";
 
 import { requireAuth, requireRole } from "../middleware/auth.middleware";
@@ -27,11 +28,41 @@ import { videoUpload } from "../middleware/upload.middleware";
 const router = express.Router();
 
 router.get("/courses", requireAuth, listApprovedCourses);
+
 router.get("/courses/:courseId", requireAuth, getCourseDetail);
-router.get("/courses/:courseId/lessons", requireAuth, listCourseLessons);
-router.post("/courses/:courseId/enroll", requireAuth, requireRole("USER"), enrollInCourse);
-router.delete("/courses/:courseId/enroll", requireAuth, requireRole("USER"), unenrollFromCourse);
-router.get("/enrollments/me", requireAuth, listMyEnrollments);
+
+router.get(
+  "/courses/:courseId/lessons",
+  requireAuth,
+  listCourseLessons
+);
+
+router.post(
+  "/courses/:courseId/enroll",
+  requireAuth,
+  requireRole("USER"),
+  enrollInCourse
+);
+
+router.delete(
+  "/courses/:courseId/enroll",
+  requireAuth,
+  requireRole("USER"),
+  unenrollFromCourse
+);
+
+router.patch(
+  "/courses/:courseId/progress",
+  requireAuth,
+  requireRole("USER"),
+  updateCourseProgress
+);
+
+router.get(
+  "/enrollments/me",
+  requireAuth,
+  listMyEnrollments
+);
 
 router.post(
   "/instructor/courses",
@@ -46,7 +77,6 @@ router.get(
   requireRole("INSTRUCTOR", "ADMIN"),
   listInstructorCourses
 );
-
 
 router.get(
   "/instructor/courses/:courseId/enrollments",
